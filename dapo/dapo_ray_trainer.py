@@ -26,6 +26,7 @@ from verl.trainer.ppo.metric_utils import (
     reduce_metrics,
 )
 from verl.trainer.ppo.ray_trainer import AdvantageEstimator, RayPPOTrainer, _timer, apply_kl_penalty, compute_advantage, compute_response_mask
+from typing import Dict, List, Any
 
 
 class RayDAPOTrainer(RayPPOTrainer):
@@ -83,6 +84,18 @@ class RayDAPOTrainer(RayPPOTrainer):
 
                 new_batch: DataProto = DataProto.from_single_dict(batch_dict)
                 num_gen_batches += 1
+
+                # compute the num of code and math prompts
+                total_math = 0
+                total_code = 0
+                for data_source in new_batch.non_tensor_batch['data_source']:
+                    if data_source.startswith('math'):
+                        total_math += 1
+                    elif data_source.startswith('code'):
+                        total_code += 1
+                    else:
+                        raise NotImplementedError(f"Illegal data source")
+
                 # pop those keys for generation
                 if "multi_modal_data" in new_batch.non_tensor_batch.keys():
                     gen_batch = new_batch.pop(
@@ -120,7 +133,13 @@ class RayDAPOTrainer(RayPPOTrainer):
 
                             del gen_baseline_batch, gen_baseline_output
 
-                    new_batch.non_tensor_batch["uid"] = np.array([str(uuid.uuid4()) for _ in range(len(new_batch.batch))], dtype=object)
+                    uid_list = [str(uuid.uuid4()) for _ in range(len(new_batch.batch))]
+                    new_batch.non_tensor_batch["uid"] = np.array(uid_list, dtype=object)
+
+                    # buid a map from uid to data_source
+                    data_source_list = new_batch.non_tensor_batch['data_source'] 
+                    uid_to_source_map: Dict[str, str] = dict(zip(uid_list, data_source_list))
+
                     # repeat to align with repeated responses in rollout
                     new_batch = new_batch.repeat(repeat_times=self.config.actor_rollout_ref.rollout.n, interleave=True)
                     new_batch = new_batch.union(gen_batch_output)
@@ -194,8 +213,10 @@ class RayDAPOTrainer(RayPPOTrainer):
                     uids = new_batch.non_tensor_batch['uid']
                     unique_uids = np.unique(uids)
                     valid_mask = torch.ones(len(uids), dtype=torch.bool)
-                    solve_none = 0
-                    solve_all = 0
+                    solve_none_math = 0
+                    solve_none_code = 0
+                    solve_all_math = 0
+                    solve_all_code = 0
                     for uid in unique_uids:
                         uid_mask = uids == uid
                         uid_rewards = reward_tensor[uid_mask].sum(-1)  # Sum rewards for each sequence
@@ -203,12 +224,32 @@ class RayDAPOTrainer(RayPPOTrainer):
                         # Check if all rewards are 0 or all are 1 for this uid
                         if (uid_rewards == 0).all():
                             valid_mask[uid_mask] = False
-                            solve_none += 1
+                            if uid_to_source_map[uid].startswith('math'):
+                                solve_none_math += 1
+                            elif uid_to_source_map[uid].startswith('code'):
+                                solve_none_code += 1
+                            else:
+                                raise NotImplementedError(f"Illegal data source")
                         elif (uid_rewards == 1).all():
                             valid_mask[uid_mask] = False
-                            solve_all += 1
+                            if uid_to_source_map[uid].startswith('math'):
+                                solve_all_math += 1
+                            elif uid_to_source_map[uid].startswith('code'):
+                                solve_all_code += 1
+                            else:
+                                raise NotImplementedError(f"Illegal data source")
 
+                    solve_all = solve_all_math + solve_all_code
+                    solve_none = solve_none_math + solve_none_code
                     # Log to metrics
+                    metrics['batch/math_solve_all_rate'] = solve_all_math / total_math
+                    metrics['batch/math_solve_none_rate'] = solve_none_math / total_math
+                    metrics['batch/math_valid_rate'] = (total_math - solve_all_math - solve_none_math) / total_math
+                    print("valid math prompt:", total_math - solve_all_math - solve_none_math, solve_none_math, solve_all_math)
+                    metrics['batch/code_solve_all_rate'] = solve_all_code / total_code
+                    metrics['batch/code_solve_none_rate'] = solve_none_code / total_code
+                    metrics['batch/code_valid_rate'] = (total_code - solve_all_code - solve_none_code) / total_code
+                    print("valid code prompt:", total_code - solve_all_code - solve_none_code, solve_none_code, solve_all_code)
                     metrics['batch/solve_none'] = solve_none
                     metrics['batch/solve_all'] = solve_all
                     metrics['batch/valid'] = len(unique_uids) - solve_all - solve_none

@@ -1,6 +1,8 @@
 /data/
 /output/
 /models/
+/outputs/
+/tensorboard_log/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

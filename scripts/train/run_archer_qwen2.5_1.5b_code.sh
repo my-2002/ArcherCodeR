@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -xeuo pipefail
 
-nnodes=2
+nnodes=1
 
 project_name='ArcherCodeR'
-exp_name='Archer-Qwen2.5-1.5B'
+exp_name='mix-test'
 
 adv_estimator=grpo
 
@@ -21,21 +21,21 @@ clip_ratio_high=0.2
 loss_agg_mode=token-mean
 
 max_prompt_length=$((1024 * 2))
-max_response_length=$((1024 * 32))
+max_response_length=$((1024 * 8))
 enable_overlong_buffer=False
 overlong_buffer_len=16
 overlong_penalty_factor=1.0
-v_max_response_length=$((1024 * 32))
+v_max_response_length=$((1024 * 8))
 
-train_prompt_bsz=64
+train_prompt_bsz=8
 gen_prompt_bsz=$((train_prompt_bsz * 1))
-train_prompt_mini_bsz=32
+train_prompt_mini_bsz=8
 
 # Paths
-MODEL_PATH=./models/DeepSeek-R1-Distill-Qwen-1.5B
+MODEL_PATH=/root/projects/huawei_challenge/models/Miromind-M1-SFT-7B_am_thinking_v1_plus_opencode_merged_fft/checkpoint-200
 CKPTS_DIR=./output/${project_name}/${exp_name}
 data_dir=./data
-TRAIN_FILE=$data_dir/train/archercoder-1.5b-train.json
+TRAIN_FILE=$data_dir/train/train_mix.json
 TEST_FILE=$data_dir/test/livecodebench_v5.json
 
 # Algorithm
@@ -119,7 +119,7 @@ python -m dapo.main_dapo \
     actor_rollout_ref.actor.grad_clip=1.0 \
     actor_rollout_ref.actor.loss_agg_mode=${loss_agg_mode} \
     actor_rollout_ref.actor.ulysses_sequence_parallel_size=${sp_size} \
-    actor_rollout_ref.rollout.gpu_memory_utilization=0.75 \
+    actor_rollout_ref.rollout.gpu_memory_utilization=0.5 \
     actor_rollout_ref.rollout.tensor_model_parallel_size=${gen_tp} \
     actor_rollout_ref.rollout.enable_chunked_prefill=True \
     actor_rollout_ref.rollout.max_num_batched_tokens=$((max_prompt_length + v_max_response_length)) \
@@ -140,7 +140,7 @@ python -m dapo.main_dapo \
     reward_model.overlong_buffer.enable=${enable_overlong_buffer} \
     reward_model.overlong_buffer.len=${overlong_buffer_len} \
     reward_model.overlong_buffer.penalty_factor=${overlong_penalty_factor} \
-    trainer.logger=['console','wandb'] \
+    trainer.logger=['console','tensorboard'] \
     trainer.project_name="${project_name}" \
     trainer.experiment_name="${exp_name}" \
     trainer.n_gpus_per_node=8 \

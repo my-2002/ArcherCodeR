@@ -1,4 +1,4 @@
-model_path=../output/grpo/ArcherCodeR/DAPO-Qwen2.5-1.5B/global_step_120/actor
+model_path=/root/projects/huawei_challenge/yanmiao/ArcherCodeR/output/ArcherCodeR/mix-test/global_step_80/actor
 
 python -m tools.model_merge merge \
     --backend fsdp \
